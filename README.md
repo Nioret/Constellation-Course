@@ -28,7 +28,7 @@ Click the **ship button** in the Token controls on the left. Everyone has it.
 | Finished | The figure in gold, in a laurel wreath |
 
 - **GM:** click a constellation, or open **Star list**, to change its state. **Show players** opens the chart on every player's screen. **Player view** previews what they see.
-- **Anyone:** click a constellation and press **Set course**. The ship turns to sail that way for the whole table.
+- **Anyone:** click a constellation and press **Set course**. The scene goes dark, the constellation draws itself star by star, and the ship turns to sail beneath it, for the whole table. A short legend of that constellation appears beside it.
 - **Motion** switches the moving sea off for slow computers. Each person sets this for themselves.
 
 To stop players from setting the course, turn off **Players can set the course** in the module settings.
@@ -41,6 +41,6 @@ To stop players from setting the course, turn off **Players can set the course**
 
 ## Credits
 
-The figures, star patterns, ship and sea are original work. This is an unofficial fan module, not affiliated with the publishers of *Odyssey of the Dragonlords*.
+The figures, star patterns, ship and sea are original work, and the legends retell the myths in our own words. This is an unofficial fan module, not affiliated with the publishers of *Odyssey of the Dragonlords*.
 
 Fonts: GFS Didot (Greek Font Society) and Alegreya Sans (Huerta Tipográfica), both under the SIL Open Font License. Licences are in `fonts/`.

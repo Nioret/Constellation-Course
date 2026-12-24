@@ -2,7 +2,7 @@
   "id": "constellation-course",
   "title": "Constellation Course",
   "description": "A clickable night-sky chart for sea voyages: a galleon under eighteen constellations drawn like Greek vase paintings. The GM marks each one uncharted, known, discovered or finished, and players set a course by the stars.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "authors": [
     {
       "name": "Nioret"
