@@ -18,7 +18,7 @@ const VOYAGE = ["parted", "parted", "glass", "glass", "graves", "mirror", "norma
 const ISLES = new Map([[4, {sky: "fair"}], [12, {sky: "streaks", ship: [732, 370, 176, 160]}]]);
 export const hasIsle = i => ISLES.has(i);
 /** The islands share their skies: long pictures that join end to end. Seconds the clouds, and the ring of fog on the horizon, take to go round. */
-const ROUND = {clouds: 1755, ring: 3900};
+const ROUND = {clouds: 1755, ring: 3900}, SKY_LENGTH = 5264;
 const COLOR = ["#8fa3ad", "#e4eef0", "#e58256", "#f5cb62"];
 const TINT = [["#cfe2ee", "#ffffff", "#cfe2ee"], ["#cfe2ee", "#ffffff", "#cfe2ee"], ["#ec8a5e", "#ffc3a2", "#ec8a5e"], ["#f0c14f", "#ffeaa8", "#f0c14f"]];
 /** How strong the soft dark wash behind the words is, by hour. */
@@ -45,16 +45,9 @@ const CSS = `
 .film{position:absolute;inset:0;z-index:0;isolation:isolate}
 .stage video{opacity:0}
 .isle{position:absolute;inset:0;isolation:isolate;opacity:0}
-.isle .half,.isle .tint,.isle .air{position:absolute;inset:0}
+.isle .half,.isle .tint,.isle canvas{position:absolute;inset:0;width:1280px;height:720px}
 .isle .half{isolation:isolate}
 .isle video{opacity:1}
-.isle .air{z-index:1;overflow:hidden;opacity:0;transition:opacity 1.5s;mask-size:100% 100%}
-.isle .air.on{opacity:1}
-.isle .air i{position:absolute;left:0;width:6544px;background-size:5264px 100%;background-repeat:repeat-x;animation:drift linear infinite;will-change:transform}
-.isle .air .clouds{top:0;height:400px}
-.isle .air .ring{top:335px;height:180px}
-.isle canvas{position:absolute;z-index:2}
-@keyframes drift{to{transform:translateX(-5264px)}}
 .wash{mix-blend-mode:multiply;opacity:0;background:radial-gradient(ellipse 11% 21% at 50% 16.5%,rgba(38,52,70,.95) 0,rgba(38,52,70,.80) 45%,rgba(38,52,70,0) 100%),radial-gradient(ellipse 56% 27% at 50% 48.5%,rgba(38,50,66,.95) 0,rgba(38,50,66,.90) 52%,rgba(38,50,66,.62) 74%,rgba(38,50,66,0) 100%)}
 .live{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;transform:scale(.6666667);pointer-events:none}
 .live svg{position:absolute;inset:0;width:1920px;height:1080px;overflow:visible}
@@ -281,7 +274,7 @@ export class Sky {
     const Y = Math.max(keep - H, Math.min(h - keep, b.y + (v.y * b.h) - (H / 2)));
     v.x = (X + (W / 2) - b.x) / b.w;
     v.y = (Y + (H / 2) - b.y) / b.h;
-    this.stage.style.transform = `translate(${Math.round(X)}px,${Math.round(Y)}px) scale(${k * v.z})`;
+    this.stage.style.transform = `translate(${X.toFixed(2)}px,${Y.toFixed(2)}px) scale(${k * v.z})`;
   }
 
   /* -------------------------------------------- */
@@ -326,7 +319,7 @@ export class Sky {
   /** Let go of the island. */
   leave() {
     if ( !this.isle ) return;
-    for ( const s of Object.values(this.isle.ship) ) s?.end();
+    for ( const s of Object.values(this.isle.easel) ) s.end();
     this.isle.v.remove();
     this.isle = null;
   }
@@ -489,61 +482,72 @@ export class Sky {
       v.className = "isle";
       v.innerHTML = `<div class="half day"></div>${'<div class="tint"></div>'.repeat(4)}<div class="half night"></div>`;
       this.film.append(v);
-      this.isle = {i, v, tint: [...v.querySelectorAll(".tint")], day: v.firstChild, dark: v.lastChild, air: {}, ship: {}, night: null, lost: false};
+      this.isle = {i, v, tint: [...v.querySelectorAll(".tint")], day: v.firstChild, dark: v.lastChild, easel: {}, night: null, lost: false};
     }
     const s = islandLight(this.hour ?? 12), want = [...(s.night < .999 ? ["day"] : []), ...(s.night > .001 ? ["night"] : [])];
     const c = await Promise.all(want.map(w => this.half(w).ready));
-    await Promise.race([Promise.all(want.map(w => this.isle?.air[w])), wait(4000)]);   // the clouds are nice to have, not worth holding the table up for
+    await Promise.race([Promise.all(want.map(w => this.isle?.easel[w]?.ready)), wait(4000)]);   // the clouds are nice to have, not worth holding the table up for
     await Promise.all(c.filter(x => x.v.paused).map(x => this.play(x)));
     this.lightIsle(true);
   }
 
   half(w) {
-    const I = this.isle, box = w === "day" ? I.day : I.dark, name = `isle${I.i}-${w}`, fresh = !this.clips.has(name), c = this.clip(name, true, box), at = ISLES.get(I.i).ship;
-    if ( at && fresh ) c.v.style.height = `${720 + at[3]}px`;   // what hangs below the picture is her outline, out of sight
-    if ( at ) I.ship[w] ??= this.shipOver(c.v, at, box);
-    I.air[w] ??= at && !I.ship[w] ? Promise.resolve() : this.clouds(I.i, w, box);
+    const I = this.isle, box = w === "day" ? I.day : I.dark, name = `isle${I.i}-${w}`, fresh = !this.clips.has(name), c = this.clip(name, true, box), {ship} = ISLES.get(I.i);
+    if ( fresh ) {
+      if ( ship ) c.v.style.height = `${720 + ship[3]}px`;   // what hangs below the picture is her outline, out of sight
+      I.easel[w]?.end();
+      I.easel[w] = this.easel(I.i, w, c.v, box);
+    }
     return c;
   }
 
-  /** Clouds and fog that drift behind the island. Where they are depends only on the time, so the whole table sees the same sky; each island looks out on its own stretch of it. */
-  async clouds(i, w, box) {
-    const air = document.createElement("div"), url = n => `${this.videos}/${n}`, load = src => Object.assign(new Image(), {src}).decode();
-    const {sky} = ISLES.get(i), mask = url(`isle${i}-mask.png`), kinds = [...(sky ? [["clouds", url(`sky-${sky}-${w}.webp`)]] : []), ["ring", url(`sky-fog-${w}.webp`)]];
-    air.className = "air";
-    air.style.maskImage = `url("${mask}")`;
-    box.append(air);
-    try { await Promise.all([mask, ...kinds.map(k => k[1])].map(load)); }
-    catch { air.remove(); console.warn("constellation-course | the clouds could not be loaded"); return; }
-    for ( const [k, src] of kinds ) {
-      const e = document.createElement("i"), secs = ROUND[k];
-      e.className = k;
-      e.style.backgroundImage = `url("${src}")`;
-      e.style.animationDuration = `${secs}s`;
-      e.style.animationDelay = `${-(((Date.now() / 1000) + (i * .618 * secs)) % secs)}s`;
-      if ( this.still ) e.style.animationPlayState = "paused";
-      air.append(e);
+  /**
+   * One finished picture of the island: the clip, the clouds and the fog drifting behind the land, and the ship in front of them.
+   * It is all drawn on a single canvas, so that zooming only ever resizes one picture. Where that cannot be done, the bare clip shows.
+   * Where the clouds are depends only on the time, so the whole table sees the same sky; each island looks out on its own stretch of it.
+   */
+  easel(i, w, v, box) {
+    const c = Object.assign(document.createElement("canvas"), {width: 1280, height: 720}), g = c.getContext("webgl", {alpha: false, antialias: false}), {sky, ship} = ISLES.get(i), H = 720 + (ship?.[3] ?? 0), [x, y, sw, sh] = ship ?? [0, 0, 0, 0], L = SKY_LENGTH;
+    if ( !g || (g.getParameter(g.MAX_TEXTURE_SIZE) < L) ) return {ready: Promise.resolve(), paint() {}, end() {}};
+    const p = this.glaze(g, `precision highp float;varying vec2 v;uniform sampler2D f,c,r,m;uniform vec2 o;uniform float on;
+      vec4 strip(sampler2D t,float x,float y,float h){if(y<0.||y>=h)return vec4(0.);return texture2D(t,vec2(fract(x/${L}.),clamp(y,.5,h-.5)/h));}
+      void main(){vec2 p=v*vec2(1280.,720.);vec3 a=texture2D(f,vec2(p.x/1280.,min(p.y,719.5)/${H}.)).rgb;
+        vec4 k=${sky ? "strip(c,p.x+o.x,p.y,400.)" : "vec4(0.)"},q=strip(r,p.x+o.y,p.y-335.,180.);k=(k*(1.-q.a)+q)*texture2D(m,v).a*on;
+        ${ship ? `vec2 s=p-vec2(${x}.,${y}.);if(s.x>0.&&s.y>0.&&s.x<${sw}.&&s.y<${sh}.){s=clamp(s,vec2(.5),vec2(${sw - .5},${sh - .5}));k*=1.-clamp(texture2D(f,vec2(s.x/1280.,(s.y+720.)/${H}.)).g*1.09-.045,0.,1.);}` : ""}
+        gl_FragColor=vec4(a*(1.-k.a)+k.rgb,1.);}`);
+    const at = n => g.getUniformLocation(p, n), slot = {f: 0, c: 1, r: 2, m: 3};
+    for ( const [n, k] of Object.entries(slot) ) {
+      g.uniform1i(at(n), k);
+      if ( k ) { g.activeTexture(g.TEXTURE0 + k); this.canvasTexture(g); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); }
     }
-    air.classList.add("on");
-  }
-
-  /** The ship again, cut out of the same moment of the clip and laid over the clouds. Returns what paints her, or null where that cannot be done. */
-  shipOver(v, [x, y, w, h], box) {
-    const c = Object.assign(document.createElement("canvas"), {width: w, height: h}), g = c.getContext("webgl", {alpha: true, premultipliedAlpha: true, antialias: false}), H = 720 + h;
-    if ( !g ) return null;
-    c.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-    this.glaze(g, `precision highp float;varying vec2 v;uniform sampler2D f;void main(){vec2 p=clamp(v*vec2(${w}.,${h}.),vec2(.5),vec2(${w - .5},${h - .5}));float A=clamp(texture2D(f,vec2(p.x/1280.,(p.y+720.)/${H}.)).g*1.09-.045,0.,1.);gl_FragColor=vec4(texture2D(f,(p+vec2(${x}.,${y}.))/vec2(1280.,${H}.)).rgb*A,A);}`);
-    box.append(c);
-    let at = -1;
-    return {
-      paint() {
-        if ( (v.readyState < 2) || (v.currentTime === at) ) return;
-        at = v.currentTime;
-        g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v);
-        g.drawArrays(g.TRIANGLES, 0, 3);
-      },
-      end() { g.getExtension("WEBGL_lose_context")?.loseContext(); }
+    const load = async (n, file) => {
+      const im = Object.assign(new Image(), {src: `${this.videos}/${file}`});
+      await im.decode();
+      const b = await createImageBitmap(im, {premultiplyAlpha: "premultiply"});   // made ready off to the side, so nothing stutters
+      if ( g.isContextLost() ) return;
+      g.activeTexture(g.TEXTURE0 + slot[n]);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, b);
+      b.close();
     };
+    let seen = -1, since = 0, over = false;
+    const bare = () => { over = true; c.remove(); v.style.opacity = ""; };
+    c.addEventListener("webglcontextlost", () => { if ( !over ) bare(); });
+    const ready = Promise.all([load("m", `isle${i}-mask.png`), load("r", `sky-fog-${w}.webp`), ...(sky ? [load("c", `sky-${sky}-${w}.webp`)] : [])])
+      .then(() => { since = performance.now(); seen = -1; }, () => console.warn("constellation-course | the clouds could not be loaded"));
+    const drift = secs => ((((Date.now() / 1000 / secs) + (i * .618)) % 1) * L);
+    const paint = () => {
+      if ( over || (v.readyState < 2) || (this.still && (v.currentTime === seen)) ) return;
+      if ( v.currentTime !== seen ) {
+        g.activeTexture(g.TEXTURE0);
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v);
+        if ( seen === -1 ) { box.append(c); v.style.opacity = 0; }
+        seen = v.currentTime;
+      }
+      g.uniform2f(at("o"), drift(ROUND.clouds), drift(ROUND.ring));
+      g.uniform1f(at("on"), !since ? 0 : this.still ? 1 : Math.min(1, (performance.now() - since) / 1500));
+      g.drawArrays(g.TRIANGLES, 0, 3);
+    };
+    return {ready, paint, end() { over = true; g.getExtension("WEBGL_lose_context")?.loseContext(); }};
   }
 
   /**
@@ -564,8 +568,8 @@ export class Sky {
     I.dark.style.visibility = k > .001 ? "" : "hidden";
     I.day.style.visibility = k < .999 ? "" : "hidden";
     islandTint(I.tint, s);
-    if ( d && (k < .999) ) I.ship.day?.paint();
-    if ( n && (k > .001) ) I.ship.night?.paint();
+    if ( d && (k < .999) ) I.easel.day?.paint();
+    if ( n && (k > .001) ) I.easel.night?.paint();
     if ( this.still ) return;
     const run = [[D, d && (k < .999)], [N, n && (k > .001)]];
     for ( const [c, go] of run ) {
@@ -945,6 +949,11 @@ export class Sky {
     g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
     g.enableVertexAttribArray(0);
     g.vertexAttribPointer(g.getAttribLocation(p, "a"), 2, g.FLOAT, false, 0, 0);
+    this.canvasTexture(g);
+    return p;
+  }
+
+  canvasTexture(g) {
     g.bindTexture(g.TEXTURE_2D, g.createTexture());
     for ( const k of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER] ) g.texParameteri(g.TEXTURE_2D, k, g.LINEAR);
     for ( const k of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T] ) g.texParameteri(g.TEXTURE_2D, k, g.CLAMP_TO_EDGE);
