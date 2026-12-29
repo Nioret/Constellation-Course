@@ -30,10 +30,9 @@ Click the **ship button** in the Token controls on the left.
 1. **Open it for everyone** when the Antikythera is used. The fog parts on every screen.
 2. Click a constellation and **Set course**. The ship turns, and the voyage begins for the whole table.
 3. **Arrived** marks the destination Discovered and brings the fog in. **Turn back** brings the fog in and marks nothing.
-4. **Close** puts the sky away. A voyage closed half way can be resumed.
-5. **Back to the map** hides the sky on your screen only. The ship button brings it back.
+4. **Close** puts the sky away for everyone. The ship button opens it again where you left off, on your screen only, until you press **Show the players**.
 
-**Players** hover over a constellation to see its figure, name and island. While the sky is open, the ship button hides it or brings it back on their own screen. While it is closed, the ship button gives them a private look: the voyage they are on, or the sky with the destinations they know. They can look, but only the GM can change anything.
+**Players** hover over a constellation to see its figure, name and island. While the sky is open, their ship button hides it or brings it back on their own screen. While it is closed, their ship button opens the voyage they are on, or the constellations they know, for them alone. They can look, but only the GM can change anything.
 
 **Everyone** can zoom with the wheel or by pinching, and drag the picture around, like a normal scene. It only changes their own screen and is remembered on that computer. **Fit to screen** puts it back.
 

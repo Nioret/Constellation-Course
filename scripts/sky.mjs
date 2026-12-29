@@ -117,7 +117,7 @@ export class Sky {
    * @param {string} o.videos    Folder of the clips.
    * @param {boolean} o.gm       Show the GM's controls.
    * @param {boolean} o.still    Still pictures instead of moving ones.
-   * @param {object} o.act       What the GM's buttons do: mark(i, state), sail(i), arrive(), back(), open(), resume(), close().
+   * @param {object} o.act       What the GM's buttons do: mark(i, state), sail(i), arrive(), back(), open(), resume(), stars(), close().
    * @param {function} o.names   GM only: (i) => island name.
    * @param {function} o.fail    Told when a clip cannot be loaded.
    * @param {function} o.insets  (host) => {left, right, bottom}: pixels taken up by panels lying over the picture.
@@ -131,7 +131,7 @@ export class Sky {
     this.course = -1;
     this.phase = "off";
     this.run = 0;
-    this.alone = false;      // a player looking by themselves
+    this.alone = false;      // looking at it by oneself, while it is closed for the table
     this.clips = new Map();
     this.hour = null;
     this.aim = null;
@@ -333,10 +333,10 @@ export class Sky {
   }
 
   /** Before the sky is opened to the table, the GM alone can look it over. */
-  async preview(resumable = -1) {
+  async preview(resumable = -1, seconds = 0) {
     this.course = -1;
     this.resumable = resumable;
-    await this.rest("preview");
+    await this.rest("preview", seconds);
   }
 
   /** The Antikythera is used: the fog opens on the night sky. */
@@ -858,11 +858,11 @@ export class Sky {
   }
 
   drawBar() {
-    const alone = this.alone && ["preview", "voyage"].includes(this.phase);
-    const B = alone ? [["Back to the map", "map"]] : !this.gm ? [] : ({
-      preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`Resume the voyage to ${this.names(this.resumable)}`, "resume"]] : []), ["Close", "close"]],
-      sky: [["Back to the map", "map", 0, "Hides the sky on your screen only. The ship button brings it back"], ["Close the sky", "close", 0, "Closes it for everyone"]],
-      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], ["Back to the map", "map", 0, "Hides it on your screen only. The ship button brings it back"], ["Close", "close", 0, "Closes it for everyone. The voyage can be resumed"]]
+    const alone = this.alone && ["preview", "voyage"].includes(this.phase), close = ["Close", "close"];
+    const B = !this.gm ? (alone ? [close] : []) : alone ? [["Show the players", "resume", 1, "Puts the voyage on everyone's screen"], ["Constellations", "stars"], close] : ({
+      preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`Resume the voyage to ${this.names(this.resumable)}`, "resume"]] : []), close],
+      sky: [close],
+      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], close]
     }[this.phase] ?? []);
     if ( !this.fitted ) B.unshift(["Fit to screen", "fit", 0, "Puts the picture back where it was"]);
     this.bar.classList.toggle("bright", this.phase === "preview");

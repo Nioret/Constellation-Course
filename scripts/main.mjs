@@ -70,7 +70,7 @@ async function ensure() {
           resume: () => show({open: true, course: get("now").course, how: "resume"}),
           back: () => show({open: true, course: -1, how: "back"}),
           arrive,
-          map: () => { if ( previewing ) return putAside(); away = true; return sky.close(); },
+          stars: () => { sky.alone = false; return sky.preview(get("now").course, 1); },
           close: () => previewing ? putAside() : show({open: false, course: sky.phase === "voyage" ? get("now").course : -1, how: "close"})
         }
       });
@@ -145,8 +145,8 @@ function putAside() {
 }
 
 /**
- * The button. While the sky is open, it hides or brings back your own view of it. While it is closed, it gives a look on
- * your own screen only: the GM's to prepare, a player's to see the voyage they are on, or the destinations they know.
+ * The button. While the sky is open, it hides or brings back your own view of it. While it is closed, it opens where the
+ * table left off, on your own screen only: the voyage under way, or else the constellations.
  */
 async function use() {
   const now = get("now");
@@ -158,9 +158,9 @@ async function use() {
   previewing = true;
   await ensure();
   if ( !previewing || get("now").open ) return;   // the table's sky opened, or the button was pressed again, while this was loading
-  if ( game.user.isGM ) return sky.preview(now.course);
-  sky.alone = true;
-  return (now.course >= 0) && chart().s?.[now.course] ? sky.voyage(now.course) : sky.preview();
+  const sailing = (now.course >= 0) && (chart().s?.[now.course] > 0);
+  sky.alone = sailing || !game.user.isGM;
+  return sailing ? sky.voyage(now.course) : sky.preview();
 }
 
 /* -------------------------------------------- */
