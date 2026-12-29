@@ -35,6 +35,8 @@ Click the **ship button** in the Token controls on the left.
 
 **Players** hover over a constellation to see its figure, name and island. While the sky is open, the ship button hides it or brings it back on their own screen. While it is closed, the ship button gives them a private look: the voyage they are on, or the sky with the destinations they know. They can look, but only the GM can change anything.
 
+**Everyone** can zoom with the wheel or by pinching, and drag the picture around, like a normal scene. It only changes their own screen and is remembered on that computer. **Fit to screen** puts it back.
+
 ## Good to know
 
 - The light follows Foundry's world clock, so it follows SmallTime too.

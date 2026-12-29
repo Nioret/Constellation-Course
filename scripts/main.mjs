@@ -61,6 +61,8 @@ async function ensure() {
         still: get("still"),
         names: i => secrets?.[i]?.[0] ?? "",
         shown: slowCanvas,
+        view: get("view"),
+        saveView: v => game.settings.set(ID, "view", v),
         fail: err => { console.error(`${ID} |`, err); ui.notifications.error(`Constellation Course: ${err.message}.`); },
         act: {
           mark, sail,
@@ -172,6 +174,7 @@ Hooks.once("init", () => {
     scope: "world", config: false, type: Object, default: {open: false, course: -1, how: "close", at: 0},
     onChange: now => follow(now)
   });
+  game.settings.register(ID, "view", {scope: "client", config: false, type: Object, default: {z: 1, x: 0, y: 0}});
   game.settings.register(ID, "still", {
     name: "Still pictures",
     hint: "For slow computers. Shows still pictures instead of moving ones, on this computer only.",

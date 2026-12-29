@@ -30,6 +30,8 @@ const CSS = `
 *{box-sizing:border-box}
 .room{position:absolute;inset:0;overflow:hidden;background:#060b10;opacity:0;transition:opacity .8s ease;font-family:"Alegreya Sans CC",system-ui,sans-serif;color:#e6ecef}
 .room.on{opacity:1}
+.room{touch-action:none}
+.room.drag,.room.drag *{cursor:grabbing!important}
 .stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;overflow:hidden;isolation:isolate;background:#0a131a;user-select:none}
 .stage video,.stage .fog,.stage .words,.lt,.wash{position:absolute;left:0;top:0;width:1280px;height:720px;pointer-events:none}
 .film{position:absolute;inset:0;z-index:0;isolation:isolate}
@@ -119,10 +121,12 @@ export class Sky {
    * @param {function} o.names   GM only: (i) => island name.
    * @param {function} o.fail    Told when a clip cannot be loaded.
    * @param {function} o.insets  (host) => {left, right, bottom}: pixels taken up by panels lying over the picture.
+   * @param {object} o.view      Zoom and place this person last used, as handed to o.saveView(view).
    * @param {function} o.shown   Told when the layer appears (true) and when it is gone (false).
    */
-  constructor(host, {videos, gm = false, still = false, act = {}, names = () => "", fail = () => {}, insets = null, shown = () => {}}) {
-    Object.assign(this, {host, videos, gm, still, act, names, fail, insets, shown});
+  constructor(host, {videos, gm = false, still = false, act = {}, names = () => "", fail = () => {}, insets = null, shown = () => {}, view = null, saveView = () => {}}) {
+    Object.assign(this, {host, videos, gm, still, act, names, fail, insets, shown, saveView});
+    this.view = {z: 1, x: 0, y: 0, ...view};      // this person's own zoom and place: 1, 0, 0 is fitted to the window
     this.chart = {s: Array(18).fill(0), known: {}};
     this.course = -1;
     this.phase = "off";
@@ -149,6 +153,7 @@ export class Sky {
     this.fit();
     this.room.addEventListener("pointerdown", e => { if ( !this.menu.hidden && !e.composedPath().includes(this.menu) ) this.closeMenu(); });
     this.room.addEventListener("contextmenu", e => e.preventDefault());
+    this.handle();
     this.room.addEventListener("keydown", e => { 
       if ( (e.key === "Escape") && !this.menu.hidden ) { e.stopPropagation(); this.closeMenu(true); }
       else if ( (e.key === "Enter") || (e.key === " ") ) e.stopPropagation();   // Foundry would pause the game on Space
@@ -164,13 +169,100 @@ export class Sky {
     for ( const n of [...this.clips.keys()] ) this.drop(n);
   }
 
-  /** Fit the 16:9 picture into whatever room there is. */
+  /* -------------------------------------------- */
+  /*  Zooming and moving, as on a Foundry scene    */
+  /* -------------------------------------------- */
+
+  /** The wheel zooms on the pointer; dragging with either button moves the picture; two fingers do both. */
+  handle() {
+    const room = this.room, down = new Map(), over = e => e.composedPath().some(n => (n === this.menu) || (n === this.bar));
+    let start = null, moved = false;
+    const middle = () => { const p = [...down.values()], r = this.host.getBoundingClientRect(); return {x: (p.reduce((a, q) => a + q.x, 0) / p.length) - r.left, y: (p.reduce((a, q) => a + q.y, 0) / p.length) - r.top, d: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0}; };
+    room.addEventListener("wheel", e => {
+      if ( over(e) ) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = this.host.getBoundingClientRect(), step = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? .01 : .0015);
+      this.zoom(Math.exp(-Math.max(-.25, Math.min(.25, step))), e.clientX - r.left, e.clientY - r.top);
+    }, {passive: false});
+    room.addEventListener("pointerdown", e => {
+      if ( !down.size ) moved = false;
+      if ( over(e) ) return;
+      down.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      start = middle();
+    });
+    room.addEventListener("pointermove", e => {
+      if ( !down.has(e.pointerId) ) return;
+      down.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      const m = middle();
+      if ( !moved ) {
+        if ( (down.size < 2) && (Math.hypot(m.x - start.x, m.y - start.y) < 5) ) return;
+        moved = true;
+        this.closeMenu();
+        room.classList.add("drag");
+        for ( const id of down.keys() ) try { room.setPointerCapture(id); } catch { /* already lifted */ }
+      }
+      this.move(m.x - start.x, m.y - start.y);
+      if ( m.d && start.d ) this.zoom(m.d / start.d, m.x, m.y);
+      start = m;
+    });
+    const up = e => {
+      if ( !down.delete(e.pointerId) ) return;
+      if ( down.size ) { start = middle(); return; }
+      room.classList.remove("drag");
+      if ( moved ) setTimeout(() => moved = false, 50);   // the click that ends a drag is not a click
+      // a Mac reports the right click as it goes down, so the menu waits here to tell a click from a drag
+      const c = (e.type === "pointerup") && (e.button === 2) && !moved && this.gm && this.live.classList.contains("sky") && e.target.closest?.(".c");
+      if ( c ) this.menuAt(c, e);
+    };
+    room.addEventListener("pointerup", up);
+    room.addEventListener("pointercancel", up);
+    room.addEventListener("click", e => { if ( moved ) { moved = false; e.stopPropagation(); e.preventDefault(); } }, {capture: true});
+  }
+
+  /** Zoom by a factor, keeping the spot at x, y where it is. */
+  zoom(by, x, y) {
+    const v = this.view, z = Math.max(.5, Math.min(5, v.z * by)), f = z / v.z, b = this.base;
+    if ( f === 1 ) return;
+    if ( !this.menu.hidden ) this.closeMenu();
+    const cx = b.x + (v.x * b.w), cy = b.y + (v.y * b.h);
+    this.look({z, x: (x + ((cx - x) * f) - b.x) / b.w, y: (y + ((cy - y) * f) - b.y) / b.h});
+  }
+
+  move(dx, dy) {
+    const v = this.view, b = this.base;
+    this.look({z: v.z, x: v.x + (dx / b.w), y: v.y + (dy / b.h)});
+  }
+
+  look(view) {
+    const was = this.fitted;
+    this.view = view;
+    this.fit();
+    if ( was !== this.fitted ) this.drawBar();
+    clearTimeout(this.saving);
+    this.saving = setTimeout(() => this.saveView({...this.view}), 600);
+  }
+
+  /** Whether the picture sits where it first was. */
+  get fitted() {
+    const v = this.view;
+    return (Math.abs(v.z - 1) < .001) && (Math.abs(v.x) < .001) && (Math.abs(v.y) < .001);
+  }
+
+  /** Fit the 16:9 picture into whatever room there is, then apply this person's own zoom and place. */
   fit() {
+    if ( !this.host.clientWidth || !this.host.clientHeight ) return;
     const {left = 0, right = 0, bottom = 0} = this.insets?.(this.host) ?? {}, w = this.host.clientWidth - left - right, h = this.host.clientHeight, k = Math.min(w / 1280, h / 720) || 1;
     const spare = h - (720 * k), y = Math.max(spare / 2, Math.min(spare, spare - bottom));   // spare room goes above, where Foundry lists the scenes
     this.bar.style.right = `${right + 14}px`;
     this.bar.style.bottom = `${bottom + 14}px`;
-    this.stage.style.transform = `translate(${Math.round(left + ((w - (1280 * k)) / 2))}px,${Math.round(y)}px) scale(${k})`;
+    const b = this.base = {w: 1280 * k, h: 720 * k, x: left + (w / 2), y: y + (360 * k)}, v = this.view, W = b.w * v.z, H = b.h * v.z, keep = 120;
+    // some of it always stays in sight, so it cannot be lost
+    const X = Math.max(keep - W, Math.min(this.host.clientWidth - keep, b.x + (v.x * b.w) - (W / 2)));
+    const Y = Math.max(keep - H, Math.min(h - keep, b.y + (v.y * b.h) - (H / 2)));
+    v.x = (X + (W / 2) - b.x) / b.w;
+    v.y = (Y + (H / 2) - b.y) / b.h;
+    this.stage.style.transform = `translate(${Math.round(X)}px,${Math.round(Y)}px) scale(${k * v.z})`;
   }
 
   /* -------------------------------------------- */
@@ -721,9 +813,8 @@ export class Sky {
     for ( const e of this.all.children ) {
       if ( had.size && !had.has(e.dataset.i) ) { e.animate([{opacity: 0}, {opacity: 1}], {duration: 2500, easing: "ease"}); }
       if ( !this.gm ) continue;
-      const open = ev => { ev.preventDefault(); const r = this.host.getBoundingClientRect(), b = e.getBoundingClientRect(); this.openMenu(Number(e.dataset.i), (ev.clientX || (b.left + b.width / 2)) - r.left, (ev.clientY || (b.top + b.height / 2)) - r.top); };
+      const open = ev => { ev.preventDefault(); this.menuAt(e, ev); };
       e.addEventListener("click", open);
-      e.addEventListener("contextmenu", open);
       e.addEventListener("keydown", ev => { if ( (ev.key === "Enter") || (ev.key === " ") ) open(ev); });
     }
     this.hold();
@@ -731,6 +822,11 @@ export class Sky {
 
   hold() {
     for ( const e of this.all.children ) e.classList.toggle("held", !this.menu.hidden && (Number(e.dataset.i) === this.picked));
+  }
+
+  menuAt(e, ev) {
+    const r = this.host.getBoundingClientRect(), b = e.getBoundingClientRect();
+    this.openMenu(Number(e.dataset.i), (ev.clientX || (b.left + (b.width / 2))) - r.left, (ev.clientY || (b.top + (b.height / 2))) - r.top);
   }
 
   openMenu(i, x, y) {
@@ -763,16 +859,15 @@ export class Sky {
 
   drawBar() {
     const alone = this.alone && ["preview", "voyage"].includes(this.phase);
-    this.bar.hidden = !this.gm && !alone;
-    if ( this.bar.hidden ) return;
-    const B = alone ? [["Back to the map", "map"]] : {
+    const B = alone ? [["Back to the map", "map"]] : !this.gm ? [] : ({
       preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`Resume the voyage to ${this.names(this.resumable)}`, "resume"]] : []), ["Close", "close"]],
       sky: [["Back to the map", "map", 0, "Hides the sky on your screen only. The ship button brings it back"], ["Close the sky", "close", 0, "Closes it for everyone"]],
       voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], ["Back to the map", "map", 0, "Hides it on your screen only. The ship button brings it back"], ["Close", "close", 0, "Closes it for everyone. The voyage can be resumed"]]
-    }[this.phase] ?? [];
+    }[this.phase] ?? []);
+    if ( !this.fitted ) B.unshift(["Fit to screen", "fit", 0, "Puts the picture back where it was"]);
     this.bar.classList.toggle("bright", this.phase === "preview");
     this.bar.hidden = !B.length;
     this.bar.innerHTML = (alone || (this.phase === "preview") ? "<span>Only you can see this.</span>" : "") + B.map(([t, a, m, h]) => `<button data-a="${a}" class="${m ? "main" : ""}" title="${h ?? ""}">${t}</button>`).join("");
-    this.bar.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { b.disabled = true; this.act[b.dataset.a]?.(); }));
+    this.bar.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { if ( b.dataset.a === "fit" ) return this.look({z: 1, x: 0, y: 0}); b.disabled = true; this.act[b.dataset.a]?.(); }));
   }
 }
