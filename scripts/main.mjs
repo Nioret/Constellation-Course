@@ -8,6 +8,7 @@ const PATH = `modules/${ID}`;
 const {deepClone} = foundry.utils;
 
 let sky = null;        // the layer, once it has been needed
+let hasIsle = () => false;
 let secrets = null;    // names and texts of all destinations, on the GM's machine only
 let away = false;      // this person has put the sky aside on their own screen
 let previewing = false;
@@ -49,7 +50,8 @@ async function ensure() {
   const gm = game.user.isGM;
   if ( gm ) secrets ??= (await import("./secrets.mjs")).secrets;
   if ( !sky ) {
-    const {Sky} = await import("./sky.mjs");
+    const {Sky, hasIsle: has} = await import("./sky.mjs");
+    hasIsle = has;
     if ( !sky ) {
       const host = document.createElement("div");
       host.id = `${ID}-sky`;
@@ -67,11 +69,11 @@ async function ensure() {
         act: {
           mark, sail,
           open: () => show({open: true, course: -1, how: "open"}),
-          resume: () => show({open: true, course: get("now").course, how: "resume"}),
+          resume: () => show({...get("now"), open: true, how: "resume"}),
           back: () => show({open: true, course: -1, how: "back"}),
           arrive,
-          stars: () => { sky.alone = false; return sky.preview(get("now").course, 1); },
-          close: () => previewing ? putAside() : show({open: false, course: sky.phase === "voyage" ? get("now").course : -1, how: "close"})
+          stars: () => { sky.alone = false; const now = get("now"); return sky.preview(now.course, 1, now.ashore); },
+          close: () => previewing ? putAside() : show({open: false, course: ["voyage", "landfall", "island"].includes(sky.phase) ? get("now").course : -1, ashore: ["landfall", "island"].includes(sky.phase), how: "close"})
         }
       });
       const side = document.getElementById("sidebar");
@@ -87,7 +89,7 @@ async function ensure() {
 /*  The GM's doing                              */
 /* -------------------------------------------- */
 
-const show = now => game.settings.set(ID, "now", {...now, at: Date.now()});
+const show = now => game.settings.set(ID, "now", {ashore: false, ...now, at: Date.now()});
 
 /** Change what a destination is to the players. A known one brings its name and text along; an uncharted one takes them away. */
 async function mark(i, state) {
@@ -111,6 +113,7 @@ function sail(i) {
 async function arrive() {
   const i = get("now").course;
   if ( (i >= 0) && (chart().s?.[i] < 2) ) await mark(i, 2);
+  if ( hasIsle(i) ) return show({open: true, course: i, ashore: true, how: "arrive"});
   return show({open: true, course: -1, how: "back"});
 }
 
@@ -130,12 +133,14 @@ async function follow(now, fresh = false) {
   previewing = false;
   await ensure();
   sky.alone = false;
-  if ( fresh ) return now.course >= 0 ? sky.voyage(now.course) : sky.rest("sky");
+  const under = s => now.course < 0 ? sky.rest("sky") : now.ashore ? sky.island(now.course, s) : sky.voyage(now.course, s);
+  if ( fresh ) return under(0);
   switch ( now.how ) {
     case "open": return sky.open();
     case "sail": return sky.sail(now.course);
+    case "arrive": return sky.arrive(now.course);
     case "back": return sky.back();
-    default: return now.course >= 0 ? sky.voyage(now.course, 1) : sky.rest("sky");
+    default: return under(1);
   }
 }
 
@@ -160,7 +165,7 @@ async function use() {
   if ( !previewing || get("now").open ) return;   // the table's sky opened, or the button was pressed again, while this was loading
   const sailing = (now.course >= 0) && (chart().s?.[now.course] > 0);
   sky.alone = sailing || !game.user.isGM;
-  return sailing ? sky.voyage(now.course) : sky.preview();
+  return !sailing ? sky.preview() : now.ashore ? sky.island(now.course) : sky.voyage(now.course);
 }
 
 /* -------------------------------------------- */

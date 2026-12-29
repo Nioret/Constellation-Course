@@ -5,12 +5,15 @@
 import {SKY} from "./chart.mjs";
 import {ART} from "./art.mjs";
 import {legend} from "./letters.mjs";
-import {paint, light} from "./light.mjs";
+import {paint, light, islandLight, islandTint} from "./light.mjs";
 import {PATH} from "./sweep-path.mjs";
 
 export const STATES = ["Uncharted", "Known", "Discovered", "Finished"];
 /** Which voyage each destination sails through. */
 const VOYAGE = ["parted", "parted", "glass", "glass", "graves", "mirror", "normal", "stars", "parted", "stars", "swell", "glass", "normal", "angry", "parted", "mirror", "graves", "angry"];
+/** Destinations whose island can be seen at anchor. Each has two clips, isle<number>-day and isle<number>-night. */
+const ISLES = new Set([4]);
+export const hasIsle = i => ISLES.has(i);
 const COLOR = ["#8fa3ad", "#e4eef0", "#e58256", "#f5cb62"];
 const TINT = [["#cfe2ee", "#ffffff", "#cfe2ee"], ["#cfe2ee", "#ffffff", "#cfe2ee"], ["#ec8a5e", "#ffc3a2", "#ec8a5e"], ["#f0c14f", "#ffeaa8", "#f0c14f"]];
 /** How strong the soft dark wash behind the words is, by hour. */
@@ -36,6 +39,10 @@ const CSS = `
 .stage video,.stage .fog,.stage .words,.lt,.wash{position:absolute;left:0;top:0;width:1280px;height:720px;pointer-events:none}
 .film{position:absolute;inset:0;z-index:0;isolation:isolate}
 .stage video{opacity:0}
+.isle{position:absolute;inset:0;isolation:isolate;opacity:0}
+.isle .tint{position:absolute;inset:0;z-index:1}
+.isle video.day{opacity:1;z-index:0}
+.isle video.night{z-index:2}
 .wash{mix-blend-mode:multiply;opacity:0;background:radial-gradient(ellipse 11% 21% at 50% 16.5%,rgba(38,52,70,.95) 0,rgba(38,52,70,.80) 45%,rgba(38,52,70,0) 100%),radial-gradient(ellipse 56% 27% at 50% 48.5%,rgba(38,50,66,.95) 0,rgba(38,50,66,.90) 52%,rgba(38,50,66,.62) 74%,rgba(38,50,66,0) 100%)}
 .live{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;transform:scale(.6666667);pointer-events:none}
 .live svg{position:absolute;inset:0;width:1920px;height:1080px;overflow:visible}
@@ -270,7 +277,7 @@ export class Sky {
   /* -------------------------------------------- */
 
   /** Fetch a clip, or return the one already here. `ready` settles once it can play. */
-  clip(name, loop = false) {
+  clip(name, loop = false, into = this.film) {
     if ( this.clips.has(name) ) return this.clips.get(name);
     const v = document.createElement("video");
     Object.assign(v, {muted: true, playsInline: true, preload: "auto", loop, disablePictureInPicture: true});
@@ -283,7 +290,7 @@ export class Sky {
     });
     c.ready.catch(err => { if ( this.clips.get(name) === c ) { this.clips.delete(name); v.remove(); this.fail(err); } });
     v.src = `${this.videos}/${name}.mp4`;
-    this.film.append(v);
+    into.append(v);
     this.clips.set(name, c);
     return c;
   }
@@ -301,6 +308,7 @@ export class Sky {
   /** Keep only these clips; let the rest go. */
   keep(...names) {
     for ( const n of [...this.clips.keys()] ) if ( !names.includes(n) ) this.drop(n);
+    if ( this.isle && !names.some(n => n.startsWith(`isle${this.isle.i}-`)) ) { this.isle.v.remove(); this.isle = null; }
   }
 
   /** Start a clip and wait until its first picture is really on screen. */
@@ -333,9 +341,10 @@ export class Sky {
   }
 
   /** Before the sky is opened to the table, the GM alone can look it over. */
-  async preview(resumable = -1, seconds = 0) {
+  async preview(resumable = -1, seconds = 0, ashore = false) {
     this.course = -1;
     this.resumable = resumable;
+    this.ashore = ashore;
     await this.rest("preview", seconds);
   }
 
@@ -415,14 +424,107 @@ export class Sky {
     if ( run === this.run ) this.settle();
   }
 
+  /** Arrived: the fog closes over the voyage and thins again off the island, with the ship at anchor. */
+  async arrive(i) {
+    this.initFog();
+    if ( this.still || !this.gl || !this.parts || (this.phase !== "voyage") ) return this.island(i, 1);
+    const run = ++this.run, f = this.clip("fog");
+    if ( !(await this.got(run, Promise.all([f.ready, this.snapshot()]))) ) return;
+    f.v.style.opacity = 0;
+    this.fogC.style.transition = "none";
+    this.fogC.style.opacity = 1;
+    this.fogC.hidden = false;
+    this.course = i;
+    this.landed = 0;
+    this.enter("landfall");
+    await this.play(f);
+    if ( !(await this.got(run, this.anchor(i))) ) return;
+    this.next = this.isle;
+  }
+
+  /** At anchor off an island already: for anyone who joins late, or when the sky is opened again. */
+  async island(i, seconds = 0) {
+    const run = ++this.run;
+    this.course = i;
+    this.closeMenu();
+    this.busy(true);
+    if ( !(await this.got(run, this.anchor(i))) ) return;
+    this.busy(false);
+    this.clear();
+    this.reveal(1e3);
+    this.all.style.opacity = 0;
+    if ( this.phase === "off" ) { this.sea = 0; this.paintHours(); }
+    this.over(this.isle, seconds);
+    this.show();
+    this.enter("island");
+    if ( seconds ) await wait(seconds * 1000);
+    if ( run === this.run ) this.settle();
+  }
+
+  /** Lay out an island and start whichever of its two pictures the hour needs. */
+  async anchor(i) {
+    if ( this.isle?.i !== i ) {
+      this.isle?.v.remove();
+      const v = document.createElement("div");
+      v.className = "isle";
+      v.innerHTML = '<div class="tint"></div>'.repeat(4);
+      this.film.append(v);
+      this.isle = {i, v, tint: [...v.children], night: null, lost: false};
+    }
+    const s = islandLight(this.hour ?? 12), want = [...(s.night < .999 ? ["day"] : []), ...(s.night > .001 ? ["night"] : [])];
+    const c = await Promise.all(want.map(w => this.half(w).ready));
+    await Promise.all(c.filter(x => x.v.paused).map(x => this.play(x)));
+    this.lightIsle(true);
+  }
+
+  half(w) {
+    const c = this.clip(`isle${this.isle.i}-${w}`, true, this.isle.v);
+    c.v.classList.add(w);
+    return c;
+  }
+
+  /**
+   * The light on the island. By day only the day picture runs, by night only the other; both run while one gives way.
+   * A picture that is still on its way is waited for, so nothing goes black.
+   */
+  lightIsle(now = false) {
+    const I = this.isle;
+    if ( !I ) return;
+    const s = islandLight(this.hour ?? 12), D = this.clips.get(`isle${I.i}-day`), N = this.clips.get(`isle${I.i}-night`);
+    const fetch = w => { if ( !I.lost ) this.half(w).ready.catch(() => { I.lost = true; }); };
+    if ( (s.night < .999) && !D ) fetch("day");
+    if ( (s.night > .001) && !N ) fetch("night");
+    const up = c => !!c && (c.v.readyState >= 3 || !c.v.paused), d = up(D), n = up(N);
+    const goal = !n ? 0 : !d ? 1 : s.night, was = I.night ?? goal, k = now || this.still ? goal : was + Math.max(-.025, Math.min(.025, goal - was));
+    I.night = k;
+    if ( N ) N.v.style.opacity = k;
+    islandTint(I.tint, s);
+    if ( this.still ) return;
+    const run = [[D, d && (k < .999)], [N, n && (k > .001)]];
+    for ( const [c, go] of run ) {
+      if ( !c || (go === !c.v.paused) ) continue;
+      if ( !go ) { c.v.pause(); continue; }
+      const o = c === D ? N : D;
+      if ( o && !o.v.paused ) c.v.currentTime = o.v.currentTime;
+      c.v.play().catch(() => {});
+    }
+    // both pictures are the same moment of the same sea: the night one is nudged until it keeps step with the day
+    if ( D && N && !D.v.paused && !N.v.paused ) {
+      let gap = D.v.currentTime - N.v.currentTime;
+      gap -= Math.round(gap / 16) * 16;
+      N.v.playbackRate = Math.abs(gap) < .03 ? 1 : Math.max(.6, Math.min(1.6, 1 + gap));
+    }
+  }
+
   /** The fog rolls in over whatever is there, and lifts again off the open sky. */
   async back() {
     if ( this.phase === "preview" || this.phase === "sky" ) return this.rest("sky");
     this.initFog();
-    if ( this.still || !this.gl || !this.parts ) return this.rest("sky", 1);
+    const ashore = this.phase === "island";
+    if ( this.still || !this.gl || !(this.parts || ashore) ) return this.rest("sky", 1);
     const run = ++this.run, f = this.clip("fog"), l = this.clip("lift");
     this.clip("sky", true);
-    if ( !(await this.got(run, Promise.all([f.ready, this.snapshot()]))) ) return;
+    if ( !(await this.got(run, Promise.all([f.ready, ashore ? null : this.snapshot()]))) ) return;
     f.v.style.opacity = 0;
     this.fogC.hidden = false;
     this.lifting = false;
@@ -443,6 +545,8 @@ export class Sky {
     this.phase = "off";
     cancelAnimationFrame(this.frame);
     this.frame = null;
+    this.sea = 1;
+    this.paintHours();
     this.keep();
     this.clear();
     this.host.hidden = true;
@@ -489,13 +593,15 @@ export class Sky {
     this.wash.style.opacity = 0;
     this.live.style.opacity = 1;
     this.fogC.hidden = this.words.hidden = true;
+    this.fogC.style.transition = "none";
+    this.fogC.style.opacity = 1;
     this.next = null;
     this.all.style.opacity = 1;
   }
 
   /** Under way: let the finished clips go, and have the fog ready for later. */
   settle() {
-    this.keep(VOYAGE[this.course], "fog", "lift");
+    this.keep(...(this.phase === "island" ? [`isle${this.course}-day`, `isle${this.course}-night`] : [VOYAGE[this.course]]), "fog", "lift");
     if ( this.still || this.alone ) return;
     this.clip("fog").ready.catch(() => {});
     this.clip("lift").ready.catch(() => {});
@@ -522,11 +628,14 @@ export class Sky {
 
   draw(now) {
     this.driftHour(now);
+    this.driftSea();
+    this.lightIsle();
     switch ( this.phase ) {
       case "opening": return this.drawOpening();
       case "sweep": return this.drawSweep(now);
       case "voyage": this.words.hidden = true; return this.drawWords(this.still ? 9 : ((now - this.begun) / 1000) - STARS);
       case "return": return this.drawReturn();
+      case "landfall": return this.drawLandfall();
     }
   }
 
@@ -592,14 +701,46 @@ export class Sky {
     if ( !this.lifting ) {
       if ( !f ) return;
       this.paintFog(f);
-      this.drawFogged();
-      this.wash.style.opacity = this.washAt() * (1 - ease(.5, 2.1, f.currentTime));
+      if ( this.parts ) {
+        this.drawFogged();
+        this.wash.style.opacity = this.washAt() * (1 - ease(.5, 2.1, f.currentTime));
+      }
       if ( (f.currentTime >= 3.39) && this.next ) this.liftFog();
     }
     else if ( l ) {
       this.reveal((l.currentTime * 30) - SHUT);
       if ( l.ended || (l.currentTime > l.duration - .02) ) this.toLoop();
     }
+  }
+
+  drawLandfall() {
+    const f = this.clips.get("fog")?.v;
+    if ( !f ) return;
+    if ( !f.ended ) this.paintFog(f);
+    if ( this.landed ) return;
+    this.drawFogged();
+    this.wash.style.opacity = this.washAt() * (1 - ease(.5, 2.1, f.currentTime));
+    if ( (f.currentTime >= 3.39) && this.next ) this.clearFog();
+  }
+
+  /** The fog is shut: change what lies behind it, and let it thin away. */
+  async clearFog() {
+    const run = this.run, isle = this.next;
+    this.landed = performance.now();
+    this.clear();
+    this.all.style.opacity = 0;
+    this.fogC.hidden = false;
+    this.over(isle);
+    void this.fogC.offsetWidth;
+    this.fogC.style.transition = "opacity 3s ease-in-out";
+    this.fogC.style.opacity = 0;
+    await wait(3050);
+    if ( run !== this.run ) return;
+    this.fogC.hidden = true;
+    this.fogC.style.transition = "none";
+    this.fogC.style.opacity = 1;
+    this.enter("island");
+    this.settle();
   }
 
   async liftFog() {
@@ -782,7 +923,7 @@ export class Sky {
   /** Move to an hour of the day (0 to 24). The light drifts there the short way round. */
   setHour(h, now = false) {
     h = ((h % 24) + 24) % 24;
-    if ( now || (this.hour === null) ) { this.hour = h; this.aim = null; paint(this.hours, light(h)); return; }
+    if ( now || (this.hour === null) ) { this.hour = h; this.aim = null; this.paintHours(); return; }
     let d = ((h - this.hour + 36) % 24) - 12;
     if ( Math.abs(d) < .001 ) return;
     this.aim = {from: this.hour, by: d, at: performance.now(), ms: Math.min(9000, 1500 + (Math.abs(d) * 900))};
@@ -794,7 +935,24 @@ export class Sky {
     const u = this.still ? 1 : clamp((now - a.at) / a.ms);
     this.hour = (((a.from + (a.by * soft(u))) % 24) + 24) % 24;
     if ( u >= 1 ) this.aim = null;
-    paint(this.hours, light(this.hour));
+    this.paintHours();
+  }
+
+  /** The gloom of the Forgotten Sea lies over everything but the islands, which have a light of their own. */
+  paintHours() {
+    const l = light(this.hour ?? 0), k = this.sea ?? 1;
+    paint(this.hours, {...l, lift: l.lift * k, dark: l.dark * k});
+  }
+
+  driftSea() {
+    const f = this.clips.get("fog")?.v, was = this.sea ?? 1;
+    const goal = this.phase === "island" ? 0
+      : this.phase === "landfall" ? (this.landed ? 1 - ease(200, 2600, performance.now() - this.landed) : 1)
+      : (this.phase === "return") && this.isle && !this.lifting && f ? ease(1, 3, f.currentTime) : 1;
+    const k = this.still ? goal : was + Math.max(-.04, Math.min(.04, goal - was));
+    if ( k === was ) return;
+    this.sea = k;
+    this.paintHours();
   }
 
   /* -------------------------------------------- */
@@ -858,11 +1016,12 @@ export class Sky {
   }
 
   drawBar() {
-    const alone = this.alone && ["preview", "voyage"].includes(this.phase), close = ["Close", "close"];
+    const alone = this.alone && ["preview", "voyage", "island"].includes(this.phase), close = ["Close", "close"];
     const B = !this.gm ? (alone ? [close] : []) : alone ? [["Show the players", "resume", 1, "Puts the voyage on everyone's screen"], ["Constellations", "stars"], close] : ({
-      preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`Resume the voyage to ${this.names(this.resumable)}`, "resume"]] : []), close],
+      preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`${this.ashore ? "Return to" : "Resume the voyage to"} ${this.names(this.resumable)}`, "resume"]] : []), close],
       sky: [close],
-      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], close]
+      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], close],
+      island: [["Constellations", "back", 1, "The fog closes in, and opens on the stars"], close]
     }[this.phase] ?? []);
     if ( !this.fitted ) B.unshift(["Fit to screen", "fit", 0, "Puts the picture back where it was"]);
     this.bar.classList.toggle("bright", this.phase === "preview");
