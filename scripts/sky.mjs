@@ -11,9 +11,14 @@ import {PATH} from "./sweep-path.mjs";
 export const STATES = ["Uncharted", "Known", "Discovered", "Finished"];
 /** Which voyage each destination sails through. */
 const VOYAGE = ["parted", "parted", "glass", "glass", "graves", "mirror", "normal", "stars", "parted", "stars", "swell", "glass", "normal", "angry", "parted", "mirror", "graves", "angry"];
-/** Destinations whose island can be seen at anchor. Each has two clips, isle<number>-day and isle<number>-night. */
-const ISLES = new Set([4]);
+/**
+ * Destinations whose island can be seen at anchor. Each has two clips, isle<number>-day and isle<number>-night, and a mask that keeps the clouds behind the land.
+ * sky: which clouds it has, or none. ship: where she stands against the sky, as [left, top, width, height]; her outline is then packed under the picture in the clip.
+ */
+const ISLES = new Map([[4, {sky: "fair"}], [12, {sky: "streaks", ship: [732, 370, 176, 160]}]]);
 export const hasIsle = i => ISLES.has(i);
+/** The islands share their skies: long pictures that join end to end. Seconds the clouds, and the ring of fog on the horizon, take to go round. */
+const ROUND = {clouds: 1755, ring: 3900};
 const COLOR = ["#8fa3ad", "#e4eef0", "#e58256", "#f5cb62"];
 const TINT = [["#cfe2ee", "#ffffff", "#cfe2ee"], ["#cfe2ee", "#ffffff", "#cfe2ee"], ["#ec8a5e", "#ffc3a2", "#ec8a5e"], ["#f0c14f", "#ffeaa8", "#f0c14f"]];
 /** How strong the soft dark wash behind the words is, by hour. */
@@ -40,9 +45,16 @@ const CSS = `
 .film{position:absolute;inset:0;z-index:0;isolation:isolate}
 .stage video{opacity:0}
 .isle{position:absolute;inset:0;isolation:isolate;opacity:0}
-.isle .tint{position:absolute;inset:0;z-index:1}
-.isle video.day{opacity:1;z-index:0}
-.isle video.night{z-index:2}
+.isle .half,.isle .tint,.isle .air{position:absolute;inset:0}
+.isle .half{isolation:isolate}
+.isle video{opacity:1}
+.isle .air{z-index:1;overflow:hidden;opacity:0;transition:opacity 1.5s;mask-size:100% 100%}
+.isle .air.on{opacity:1}
+.isle .air i{position:absolute;left:0;width:6544px;background-size:5264px 100%;background-repeat:repeat-x;animation:drift linear infinite;will-change:transform}
+.isle .air .clouds{top:0;height:400px}
+.isle .air .ring{top:335px;height:180px}
+.isle canvas{position:absolute;z-index:2}
+@keyframes drift{to{transform:translateX(-5264px)}}
 .wash{mix-blend-mode:multiply;opacity:0;background:radial-gradient(ellipse 11% 21% at 50% 16.5%,rgba(38,52,70,.95) 0,rgba(38,52,70,.80) 45%,rgba(38,52,70,0) 100%),radial-gradient(ellipse 56% 27% at 50% 48.5%,rgba(38,50,66,.95) 0,rgba(38,50,66,.90) 52%,rgba(38,50,66,.62) 74%,rgba(38,50,66,0) 100%)}
 .live{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;transform:scale(.6666667);pointer-events:none}
 .live svg{position:absolute;inset:0;width:1920px;height:1080px;overflow:visible}
@@ -308,7 +320,15 @@ export class Sky {
   /** Keep only these clips; let the rest go. */
   keep(...names) {
     for ( const n of [...this.clips.keys()] ) if ( !names.includes(n) ) this.drop(n);
-    if ( this.isle && !names.some(n => n.startsWith(`isle${this.isle.i}-`)) ) { this.isle.v.remove(); this.isle = null; }
+    if ( this.isle && !names.some(n => n.startsWith(`isle${this.isle.i}-`)) ) this.leave();
+  }
+
+  /** Let go of the island. */
+  leave() {
+    if ( !this.isle ) return;
+    for ( const s of Object.values(this.isle.ship) ) s?.end();
+    this.isle.v.remove();
+    this.isle = null;
   }
 
   /** Start a clip and wait until its first picture is really on screen. */
@@ -464,23 +484,66 @@ export class Sky {
   /** Lay out an island and start whichever of its two pictures the hour needs. */
   async anchor(i) {
     if ( this.isle?.i !== i ) {
-      this.isle?.v.remove();
+      this.leave();
       const v = document.createElement("div");
       v.className = "isle";
-      v.innerHTML = '<div class="tint"></div>'.repeat(4);
+      v.innerHTML = `<div class="half day"></div>${'<div class="tint"></div>'.repeat(4)}<div class="half night"></div>`;
       this.film.append(v);
-      this.isle = {i, v, tint: [...v.children], night: null, lost: false};
+      this.isle = {i, v, tint: [...v.querySelectorAll(".tint")], day: v.firstChild, dark: v.lastChild, air: {}, ship: {}, night: null, lost: false};
     }
     const s = islandLight(this.hour ?? 12), want = [...(s.night < .999 ? ["day"] : []), ...(s.night > .001 ? ["night"] : [])];
     const c = await Promise.all(want.map(w => this.half(w).ready));
+    await Promise.race([Promise.all(want.map(w => this.isle?.air[w])), wait(4000)]);   // the clouds are nice to have, not worth holding the table up for
     await Promise.all(c.filter(x => x.v.paused).map(x => this.play(x)));
     this.lightIsle(true);
   }
 
   half(w) {
-    const c = this.clip(`isle${this.isle.i}-${w}`, true, this.isle.v);
-    c.v.classList.add(w);
+    const I = this.isle, box = w === "day" ? I.day : I.dark, name = `isle${I.i}-${w}`, fresh = !this.clips.has(name), c = this.clip(name, true, box), at = ISLES.get(I.i).ship;
+    if ( at && fresh ) c.v.style.height = `${720 + at[3]}px`;   // what hangs below the picture is her outline, out of sight
+    if ( at ) I.ship[w] ??= this.shipOver(c.v, at, box);
+    I.air[w] ??= at && !I.ship[w] ? Promise.resolve() : this.clouds(I.i, w, box);
     return c;
+  }
+
+  /** Clouds and fog that drift behind the island. Where they are depends only on the time, so the whole table sees the same sky; each island looks out on its own stretch of it. */
+  async clouds(i, w, box) {
+    const air = document.createElement("div"), url = n => `${this.videos}/${n}`, load = src => Object.assign(new Image(), {src}).decode();
+    const {sky} = ISLES.get(i), mask = url(`isle${i}-mask.png`), kinds = [...(sky ? [["clouds", url(`sky-${sky}-${w}.webp`)]] : []), ["ring", url(`sky-fog-${w}.webp`)]];
+    air.className = "air";
+    air.style.maskImage = `url("${mask}")`;
+    box.append(air);
+    try { await Promise.all([mask, ...kinds.map(k => k[1])].map(load)); }
+    catch { air.remove(); console.warn("constellation-course | the clouds could not be loaded"); return; }
+    for ( const [k, src] of kinds ) {
+      const e = document.createElement("i"), secs = ROUND[k];
+      e.className = k;
+      e.style.backgroundImage = `url("${src}")`;
+      e.style.animationDuration = `${secs}s`;
+      e.style.animationDelay = `${-(((Date.now() / 1000) + (i * .618 * secs)) % secs)}s`;
+      if ( this.still ) e.style.animationPlayState = "paused";
+      air.append(e);
+    }
+    air.classList.add("on");
+  }
+
+  /** The ship again, cut out of the same moment of the clip and laid over the clouds. Returns what paints her, or null where that cannot be done. */
+  shipOver(v, [x, y, w, h], box) {
+    const c = Object.assign(document.createElement("canvas"), {width: w, height: h}), g = c.getContext("webgl", {alpha: true, premultipliedAlpha: true, antialias: false}), H = 720 + h;
+    if ( !g ) return null;
+    c.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    this.glaze(g, `precision highp float;varying vec2 v;uniform sampler2D f;void main(){vec2 p=clamp(v*vec2(${w}.,${h}.),vec2(.5),vec2(${w - .5},${h - .5}));float A=clamp(texture2D(f,vec2(p.x/1280.,(p.y+720.)/${H}.)).g*1.09-.045,0.,1.);gl_FragColor=vec4(texture2D(f,(p+vec2(${x}.,${y}.))/vec2(1280.,${H}.)).rgb*A,A);}`);
+    box.append(c);
+    let at = -1;
+    return {
+      paint() {
+        if ( (v.readyState < 2) || (v.currentTime === at) ) return;
+        at = v.currentTime;
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, v);
+        g.drawArrays(g.TRIANGLES, 0, 3);
+      },
+      end() { g.getExtension("WEBGL_lose_context")?.loseContext(); }
+    };
   }
 
   /**
@@ -497,8 +560,12 @@ export class Sky {
     const up = c => !!c && (c.v.readyState >= 3 || !c.v.paused), d = up(D), n = up(N);
     const goal = !n ? 0 : !d ? 1 : s.night, was = I.night ?? goal, k = now || this.still ? goal : was + Math.max(-.025, Math.min(.025, goal - was));
     I.night = k;
-    if ( N ) N.v.style.opacity = k;
+    I.dark.style.opacity = k;
+    I.dark.style.visibility = k > .001 ? "" : "hidden";
+    I.day.style.visibility = k < .999 ? "" : "hidden";
     islandTint(I.tint, s);
+    if ( d && (k < .999) ) I.ship.day?.paint();
+    if ( n && (k > .001) ) I.ship.night?.paint();
     if ( this.still ) return;
     const run = [[D, d && (k < .999)], [N, n && (k > .001)]];
     for ( const [c, go] of run ) {
@@ -864,9 +931,14 @@ export class Sky {
     if ( this.gl !== undefined ) return;
     const g = this.gl = this.fogC.getContext("webgl", {alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true}) ?? null;
     if ( !g ) return;
+    this.glaze(g, "precision mediump float;varying vec2 v;uniform sampler2D f;void main(){float y=clamp(v.y,.002,.998)*.5;float A=clamp(texture2D(f,vec2(v.x,y+.5)).g*1.03-.008,0.,1.);gl_FragColor=vec4(texture2D(f,vec2(v.x,y)).rgb*A,A);}");
+  }
+
+  /** Ready a canvas to draw a clip through the given shader. */
+  glaze(g, paint) {
     const sh = (t, s) => { const o = g.createShader(t); g.shaderSource(o, s); g.compileShader(o); return o; }, p = g.createProgram();
     g.attachShader(p, sh(g.VERTEX_SHADER, "attribute vec2 a;varying vec2 v;void main(){v=vec2(a.x*.5+.5,.5-a.y*.5);gl_Position=vec4(a,0.,1.);}"));
-    g.attachShader(p, sh(g.FRAGMENT_SHADER, "precision mediump float;varying vec2 v;uniform sampler2D f;void main(){float y=clamp(v.y,.002,.998)*.5;float A=clamp(texture2D(f,vec2(v.x,y+.5)).g*1.03-.008,0.,1.);gl_FragColor=vec4(texture2D(f,vec2(v.x,y)).rgb*A,A);}"));
+    g.attachShader(p, sh(g.FRAGMENT_SHADER, paint));
     g.linkProgram(p);
     g.useProgram(p);
     g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
