@@ -16,7 +16,7 @@ Then turn it on in your world under **Manage Modules**.
 
 ## Use
 
-Click the **star button** in the Token controls on the left.
+Click the **ship button** in the Token controls on the left.
 
 **The GM** first gets a private look at the sky. Click a constellation to say what it is to the players:
 
@@ -31,8 +31,9 @@ Click the **star button** in the Token controls on the left.
 2. Click a constellation and **Set course**. The ship turns, and the voyage begins for the whole table.
 3. **Arrived** marks the destination Discovered and brings the fog in. **Turn back** brings the fog in and marks nothing.
 4. **Close** puts the sky away. A voyage closed half way can be resumed.
+5. **Back to the map** hides the sky on your screen only. The ship button brings it back.
 
-**Players** hover over a constellation to see its figure, name and island. The star button hides or brings back the sky on their own screen.
+**Players** hover over a constellation to see its figure, name and island. While the sky is open, the ship button hides it or brings it back on their own screen. While it is closed, the ship button gives them a private look: the voyage they are on, or the sky with the destinations they know. They can look, but only the GM can change anything.
 
 ## Good to know
 

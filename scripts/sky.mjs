@@ -54,7 +54,7 @@ const CSS = `
 .tag .nm{font-size:31px;letter-spacing:.06em}
 .tag .is{font-size:23px;letter-spacing:.03em;fill:#e9f1f4}
 .tag .q{font-size:20px;font-family:"Alegreya Sans CC",sans-serif;fill:#a9bcc6}
-.bar{position:absolute;right:14px;bottom:14px;display:flex;gap:8px;align-items:center;width:max-content;max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:flex-end;padding:8px 10px;border-radius:10px;background:rgba(9,17,24,.80);font-size:15px;line-height:1.25;opacity:.55;transition:opacity .2s}
+.bar{position:absolute;right:14px;bottom:14px;display:flex;gap:8px;align-items:center;width:max-content;max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:flex-end;padding:8px 10px;border-radius:10px;background:rgba(9,17,24,.80);font-size:15px;line-height:1.25;opacity:.88;transition:opacity .2s}
 .bar:hover,.bar:focus-within,.bar.bright{opacity:1}
 .bar span{padding:0 6px}
 button{font:inherit;font-weight:600;color:#e6ecef;background:#22323d;border:0;border-radius:7px;padding:8px 14px;cursor:pointer}
@@ -118,7 +118,7 @@ export class Sky {
    * @param {object} o.act       What the GM's buttons do: mark(i, state), sail(i), arrive(), back(), open(), resume(), close().
    * @param {function} o.names   GM only: (i) => island name.
    * @param {function} o.fail    Told when a clip cannot be loaded.
-   * @param {function} o.insets  () => {right, bottom}: pixels taken up by panels lying over the picture.
+   * @param {function} o.insets  (host) => {left, right, bottom}: pixels taken up by panels lying over the picture.
    * @param {function} o.shown   Told when the layer appears (true) and when it is gone (false).
    */
   constructor(host, {videos, gm = false, still = false, act = {}, names = () => "", fail = () => {}, insets = null, shown = () => {}}) {
@@ -127,6 +127,7 @@ export class Sky {
     this.course = -1;
     this.phase = "off";
     this.run = 0;
+    this.alone = false;      // a player looking by themselves
     this.clips = new Map();
     this.hour = null;
     this.aim = null;
@@ -165,10 +166,11 @@ export class Sky {
 
   /** Fit the 16:9 picture into whatever room there is. */
   fit() {
-    const {right = 0, bottom = 0} = this.insets?.() ?? {}, w = this.host.clientWidth - right, h = this.host.clientHeight, k = Math.min(w / 1280, h / 720) || 1;
+    const {left = 0, right = 0, bottom = 0} = this.insets?.(this.host) ?? {}, w = this.host.clientWidth - left - right, h = this.host.clientHeight, k = Math.min(w / 1280, h / 720) || 1;
+    const spare = h - (720 * k), y = Math.max(spare / 2, Math.min(spare, spare - bottom));   // spare room goes above, where Foundry lists the scenes
     this.bar.style.right = `${right + 14}px`;
     this.bar.style.bottom = `${bottom + 14}px`;
-    this.stage.style.transform = `translate(${Math.round((w - (1280 * k)) / 2)}px,${Math.round((h - (720 * k)) / 2)}px) scale(${k})`;
+    this.stage.style.transform = `translate(${Math.round(left + ((w - (1280 * k)) / 2))}px,${Math.round(y)}px) scale(${k})`;
   }
 
   /* -------------------------------------------- */
@@ -281,7 +283,7 @@ export class Sky {
     if ( seconds ) await wait(seconds * 1000);
     if ( run !== this.run ) return;
     this.keep("sky", "sweep");
-    if ( !this.still ) this.clip("sweep");
+    if ( !this.still && !this.alone ) this.clip("sweep");
   }
 
   /** The course is set: the ship turns, the camera sweeps past her, and the voyage begins. */
@@ -402,7 +404,7 @@ export class Sky {
   /** Under way: let the finished clips go, and have the fog ready for later. */
   settle() {
     this.keep(VOYAGE[this.course], "fog", "lift");
-    if ( this.still ) return;
+    if ( this.still || this.alone ) return;
     this.clip("fog").ready.catch(() => {});
     this.clip("lift").ready.catch(() => {});
     this.initFog();
@@ -735,9 +737,10 @@ export class Sky {
     this.picked = i;
     this.menu.hidden = false;
     this.fillMenu();
-    const w = this.host.clientWidth, h = this.host.clientHeight, m = this.menu;
+    const {left = 0, right: edge = 0, bottom = 0} = this.insets?.(this.host) ?? {};
+    const w = this.host.clientWidth - edge, h = this.host.clientHeight - bottom, m = this.menu;
     const gap = 60 * this.stage.getBoundingClientRect().width / 1280, right = x + gap;
-    m.style.left = `${Math.max(8, right + m.offsetWidth + 8 > w ? x - gap - m.offsetWidth : right)}px`;
+    m.style.left = `${Math.max(left + 8, right + m.offsetWidth + 8 > w ? x - gap - m.offsetWidth : right)}px`;
     m.style.top = `${Math.max(8, Math.min(h - m.offsetHeight - 8, y - 40))}px`;
     m.querySelector("button")?.focus({preventScroll: true, focusVisible: false});
   }
@@ -759,16 +762,17 @@ export class Sky {
   }
 
   drawBar() {
-    this.bar.hidden = !this.gm;
-    if ( !this.gm ) return;
-    const B = {
+    const alone = this.alone && ["preview", "voyage"].includes(this.phase);
+    this.bar.hidden = !this.gm && !alone;
+    if ( this.bar.hidden ) return;
+    const B = alone ? [["Back to the map", "map"]] : {
       preview: [["Open it for everyone", "open", 1], ...(this.resumable >= 0 ? [[`Resume the voyage to ${this.names(this.resumable)}`, "resume"]] : []), ["Close", "close"]],
-      sky: [["Close the sky", "close"]],
-      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], ["Close", "close", 0, "Back to the table. The voyage can be resumed"]]
+      sky: [["Back to the map", "map", 0, "Hides the sky on your screen only. The ship button brings it back"], ["Close the sky", "close", 0, "Closes it for everyone"]],
+      voyage: [["Arrived", "arrive", 1, "Marks it Discovered, and the fog closes in"], ["Turn back", "back", 0, "The fog closes in, and nothing is marked"], ["Back to the map", "map", 0, "Hides it on your screen only. The ship button brings it back"], ["Close", "close", 0, "Closes it for everyone. The voyage can be resumed"]]
     }[this.phase] ?? [];
     this.bar.classList.toggle("bright", this.phase === "preview");
     this.bar.hidden = !B.length;
-    this.bar.innerHTML = (this.phase === "preview" ? "<span>Only you can see this.</span>" : "") + B.map(([t, a, m, h]) => `<button data-a="${a}" class="${m ? "main" : ""}" title="${h ?? ""}">${t}</button>`).join("");
+    this.bar.innerHTML = (alone || (this.phase === "preview") ? "<span>Only you can see this.</span>" : "") + B.map(([t, a, m, h]) => `<button data-a="${a}" class="${m ? "main" : ""}" title="${h ?? ""}">${t}</button>`).join("");
     this.bar.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { b.disabled = true; this.act[b.dataset.a]?.(); }));
   }
 }

@@ -22,13 +22,17 @@ const chart = () => draft ?? get("chart");
 /** The hour of the day, 0 to 24, from Foundry's world clock, counted the way SmallTime counts it. */
 const hour = () => (((game.time.worldTime % 86400) + 86400) % 86400) / 3600;
 
-/** How much of the window Foundry's own panels take on the right and at the bottom. */
-function insets() {
-  const box = id => { const e = document.getElementById(id), r = e?.getBoundingClientRect(); return r?.width && r.height && e.checkVisibility?.() !== false ? r : null; };
-  const side = box("sidebar"), bar = box("hotbar");
+/** How much of the picture's room Foundry's own buttons and panels take on each side. */
+function insets(host) {
+  const room = host.getBoundingClientRect();
+  const box = e => { const r = e?.getBoundingClientRect(); return r?.width && r.height && (e.checkVisibility?.() !== false) ? r : null; };
+  const side = box(document.getElementById("sidebar")), bar = box(document.getElementById("hotbar"));
+  const tools = Array.from(document.getElementById("scene-controls")?.querySelectorAll("button") ?? [], box).filter(Boolean);
+  const within = (n, most) => Math.max(0, Math.min(most, n));
   return {
-    right: side ? Math.max(0, Math.min(window.innerWidth * .5, window.innerWidth - side.left)) : 0,
-    bottom: bar && (bar.top > window.innerHeight * .6) ? window.innerHeight - bar.top : 0
+    left: tools.length ? within(Math.max(...tools.map(t => t.right)) - room.left + 6, room.width * .25) : 0,
+    right: side ? within(room.right - side.left, room.width * .5) : 0,
+    bottom: bar && (bar.top > room.top + (room.height * .6)) ? within(room.bottom - bar.top, room.height * .3) : 0
   };
 }
 
@@ -64,6 +68,7 @@ async function ensure() {
           resume: () => show({open: true, course: get("now").course, how: "resume"}),
           back: () => show({open: true, course: -1, how: "back"}),
           arrive,
+          map: () => { if ( previewing ) return putAside(); away = true; return sky.close(); },
           close: () => previewing ? putAside() : show({open: false, course: sky.phase === "voyage" ? get("now").course : -1, how: "close"})
         }
       });
@@ -122,6 +127,7 @@ async function follow(now, fresh = false) {
   if ( away ) return;
   previewing = false;
   await ensure();
+  sky.alone = false;
   if ( fresh ) return now.course >= 0 ? sky.voyage(now.course) : sky.rest("sky");
   switch ( now.how ) {
     case "open": return sky.open();
@@ -133,21 +139,26 @@ async function follow(now, fresh = false) {
 
 function putAside() {
   previewing = false;
-  return sky.close();
+  return sky?.close();
 }
 
-/** The button. For the GM it starts with a private look; while the sky is open, it hides or brings back your own view of it. */
+/**
+ * The button. While the sky is open, it hides or brings back your own view of it. While it is closed, it gives a look on
+ * your own screen only: the GM's to prepare, a player's to see the voyage they are on, or the destinations they know.
+ */
 async function use() {
   const now = get("now");
   if ( now.open ) {
     away = !away;
     return away ? sky?.close() : follow(now, true);
   }
-  if ( !game.user.isGM ) return ui.notifications.info("The night sky is closed. The GM opens it when the Antikythera is used.");
   if ( previewing ) return putAside();
   previewing = true;
   await ensure();
-  return sky.preview(now.course);
+  if ( !previewing || get("now").open ) return;   // the table's sky opened, or the button was pressed again, while this was loading
+  if ( game.user.isGM ) return sky.preview(now.course);
+  sky.alone = true;
+  return (now.course >= 0) && chart().s?.[now.course] ? sky.voyage(now.course) : sky.preview();
 }
 
 /* -------------------------------------------- */
@@ -176,13 +187,14 @@ Hooks.once("ready", () => {
 
 Hooks.on("updateWorldTime", () => sky?.setHour(hour(), sky.phase === "off"));
 Hooks.on("collapseSidebar", () => sky?.fit());
+Hooks.on("renderSceneControls", () => sky?.fit());
 
 // The button in the Token controls, on the left
 Hooks.on("getSceneControlButtons", controls => {
   const tools = controls.tokens?.tools;
   if ( !tools ) return;
   tools.constellationCourse = {
-    name: "constellationCourse", title: "The Antikythera", icon: "fa-solid fa-star",
+    name: "constellationCourse", title: "Constellation Course", icon: "fa-solid fa-ship",
     order: Object.keys(tools).length, button: true, visible: true,
     onChange: () => use()
   };
