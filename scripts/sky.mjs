@@ -14,9 +14,44 @@ const VOYAGE = ["parted", "parted", "glass", "glass", "graves", "mirror", "norma
 /**
  * Destinations whose island can be seen at anchor. Each has two clips, isle<number>-day and isle<number>-night, and a mask that keeps the clouds behind the land.
  * sky: which clouds it has, or none. ship: where she stands against the sky, as [left, top, width, height]; her outline is then packed under the picture in the clip.
+ * An island seen from higher up has its own place and depth for the ring of fog: fog [middle of the ring from the top, how much flatter it is].
+ * at: where its cloud picture lies, as [top, height], if it is not the usual [0, 400]. rain: how far down the horizon is; the rain is drawn live over everything.
+ * Light that passes over everything, fog included, rides along under the picture at half size: glint [from the top, height].
  */
-const ISLES = new Map([[4, {sky: "fair"}], [12, {sky: "streaks", ship: [732, 370, 176, 160]}]]);
+const ISLES = new Map([[4, {sky: "fair"}], [12, {sky: "streaks", ship: [732, 370, 176, 160]}], [7, {fog: [325, 1.55], glint: [64, 128]}], [5, {sky: "storm", at: [-440, 500], fog: [440, 4], rain: 56}]]);
 export const hasIsle = i => ISLES.has(i);
+/** Colours of the rain by day and by night: the far veil, the grey sheets, the shade beside a stroke, the stroke itself; then how thick the veil and the sheets are at least. */
+const WET = {day: {veil: [0.659, 0.71, 0.722], sheet: [0.408, 0.475, 0.51], shade: [0.275, 0.329, 0.361], stroke: [0.91, 0.937, 0.933], least: [0.16, 0.1]}, night: {veil: [0.236, 0.306, 0.35], sheet: [0.143, 0.198, 0.238], shade: [0.092, 0.128, 0.156], stroke: [0.326, 0.404, 0.453], least: [0.09, 0.05]}};
+/**
+ * The rain: strokes of one kind in four depths, each falling its whole way, and broad grey sheets sweeping over. One round lasts 16 seconds and has no join.
+ * W: the soft noise, blended; N: the same noise, exact. T: seconds into the round.
+ */
+const rainfall = (top, {veil, sheet, shade, stroke, least}) => {
+  const rgb = c => `vec3(${c.map(v => v.toFixed(4)).join()})`;
+  return `uniform sampler2D W,N;uniform float T;
+      float hr(float a,float b){return texture2D(N,(mod(vec2(a*7.+b*31.+11.,a*3.+b*17.+5.),512.)+.5)/512.).g;}
+      float kn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return texture2D(W,(mod(i,512.)+f+.5)/512.).r;}
+      float kf(vec2 q,float o){return .55*kn(q+vec2(o,o*1.7))+.30*kn(q*2.+vec2(o*2.3+17.,o+5.))+.15*kn(q*4.+vec2(o+31.,o*3.1+9.));}
+      vec3 rain(vec3 a,vec2 p){vec2 q=vec2(p.x,720.-p.y)/720.;float sh=0.,lit=0.,sd=0.;
+        for(int i=0;i<2;i++){float t=mod(T+8.*float(i),16.),n=kf(vec2((q.x+q.y*.2)*720.-t*30.+float(i)*830.,q.y*720.)/vec2(420.,900.),7.+float(i)*20.);sh+=(.5-.5*cos(t*.39269908))*smoothstep(.36,.68,n);}
+        float gl=${least[1].toFixed(3)}+.24*sh,veil=${least[0].toFixed(3)}*smoothstep(.45,1.,q.y*720./${720 - top}.)*step(${top}.,p.y);
+        for(int k=0;k<4;k++){float f=float(k),S=160.,v=2.3,n=39.,al=.20,w=.6;if(k==0){S=46.;v=.95;n=32.;al=.40;w=.85;}else if(k==1){S=74.;v=1.3;n=35.;al=.33;w=.7;}else if(k==2){S=112.;v=1.75;n=37.;al=.26;}
+          float x=(q.x+q.y*.19)*S,cx=floor(x),y=q.y*v+T/16.*n+hr(cx,90.+f)*n,ry=floor(mod(y,n)),L=.15+.06*hr(cx,ry+40.),u=(fract(y)-hr(cx,ry+80.)*(.98-L))/L;
+          if(hr(cx+f*61.,ry)<=.46&&u>0.&&u<1.){float b=smoothstep(0.,.55,u)*(1.-smoothstep(.72,1.,u))*al,d=(fract(x)-.3-.4*hr(cx,ry+120.))*720./S;
+            lit=max(lit,b*(1.-smoothstep(w-.3,w+.7,abs(d))));sd=max(sd,b*.62*(1.-smoothstep(w-.3,w+.7,abs(d-1.5))));}}
+        float g=.8+.45*sh;lit*=g;sd*=g*(1.-lit);
+        a=mix(a,${rgb(veil)},veil);a=mix(a,${rgb(sheet)},gl);a=mix(a,${rgb(shade)},sd);return mix(a,${rgb(stroke)},lit);}`;
+};
+/** Under a storm there is no golden hour: only a dull glow behind the clouds, and a greyer light. */
+const overcast = s => ({...s, gold: .26 * s.gold, cool: Math.max(s.cool, .75 * s.gold), dusk: .65 * s.dusk});
+/** The noise both are made from, the same every time. */
+let grain = null;
+const noise = () => {
+  if ( grain ) return grain;
+  grain = new Uint8Array(512 * 512 * 4);
+  for ( let i = 0, s = 20; i < grain.length; i++ ) { s = (s * 16807) % 2147483647; grain[i] = s / 2147483647 * 256; }
+  return grain;
+};
 /** The islands share their skies: long pictures that join end to end. Seconds the clouds, and the ring of fog on the horizon, take to go round. */
 const ROUND = {clouds: 1755, ring: 3900}, SKY_LENGTH = 5264;
 const COLOR = ["#8fa3ad", "#e4eef0", "#e58256", "#f5cb62"];
@@ -507,18 +542,26 @@ export class Sky {
    * Where the clouds are depends only on the time, so the whole table sees the same sky; each island looks out on its own stretch of it.
    */
   easel(i, w, v, box) {
-    const c = Object.assign(document.createElement("canvas"), {width: 1280, height: 720}), g = c.getContext("webgl", {alpha: false, antialias: false}), {sky, ship} = ISLES.get(i), H = 720 + (ship?.[3] ?? 0), [x, y, sw, sh] = ship ?? [0, 0, 0, 0], L = SKY_LENGTH;
+    const c = Object.assign(document.createElement("canvas"), {width: 1280, height: 720}), g = c.getContext("webgl", {alpha: false, antialias: false}), {sky, at: [st, sh_] = [0, 400], ship, fog: [fy, fs] = [0, 1], glint, rain} = ISLES.get(i), H = 720 + (ship?.[3] ?? (glint ? glint[1] / 2 : 0)), [x, y, sw, sh] = ship ?? [0, 0, 0, 0], L = SKY_LENGTH;
     if ( !g || (g.getParameter(g.MAX_TEXTURE_SIZE) < L) ) return {ready: Promise.resolve(), paint() {}, end() {}};
-    const p = this.glaze(g, `precision highp float;varying vec2 v;uniform sampler2D f,c,r,m;uniform vec2 o;uniform float on;
+    const p = this.glaze(g, `precision highp float;varying vec2 v;uniform sampler2D f,c,r,m;uniform vec2 o;uniform float on;${rain ? rainfall(rain, WET[w]) : ""}
       vec4 strip(sampler2D t,float x,float y,float h){if(y<0.||y>=h)return vec4(0.);return texture2D(t,vec2(fract(x/${L}.),clamp(y,.5,h-.5)/h));}
       void main(){vec2 p=v*vec2(1280.,720.);vec3 a=texture2D(f,vec2(p.x/1280.,min(p.y,719.5)/${H}.)).rgb;
-        vec4 k=${sky ? "strip(c,p.x+o.x,p.y,400.)" : "vec4(0.)"},q=strip(r,p.x+o.y,p.y-335.,180.);k=(k*(1.-q.a)+q)*texture2D(m,v).a*on;
+        vec4 k=${sky ? `strip(c,p.x+o.x,p.y-(${st.toFixed(1)}),${sh_}.)` : "vec4(0.)"},q=vec4(0.);${fs > 2 ? `for(int i=0;i<6;i++)q+=strip(r,p.x+o.y,(p.y-${(496 - fy).toFixed(1)}+(float(i)-2.5)/6.)*${fs.toFixed(2)}+161.,180.)/6.;` : `q=strip(r,p.x+o.y,(p.y-${496 - fy}.)*${fs.toFixed(2)}+161.,180.);`}k=(k*(1.-q.a)+q)*texture2D(m,v).a*on;
         ${ship ? `vec2 s=p-vec2(${x}.,${y}.);if(s.x>0.&&s.y>0.&&s.x<${sw}.&&s.y<${sh}.){s=clamp(s,vec2(.5),vec2(${sw - .5},${sh - .5}));k*=1.-clamp(texture2D(f,vec2(s.x/1280.,(s.y+720.)/${H}.)).g*1.09-.045,0.,1.);}` : ""}
-        gl_FragColor=vec4(a*(1.-k.a)+k.rgb,1.);}`);
+        ${glint ? `vec3 G=vec3(0.),A=vec3(0.);float gy=p.y-${glint[0]}.;if(gy>0.&&gy<${glint[1]}.){vec2 s=vec2(clamp(p.x*.5,.5,639.5)/1280.,(clamp(gy*.5,.5,${glint[1] / 2 - .5})+720.)/${H}.);G=max(texture2D(f,s).rgb*1.047-.047,0.);A=clamp(texture2D(f,s+vec2(.5,0.)).rgb*1.067-.047,0.,1.);}
+        gl_FragColor=vec4(a*(1.-k.a)+k.rgb*(1.-A)+G*k.a,1.);}` : `a=a*(1.-k.a)+k.rgb;${rain ? "a=rain(a,p);" : ""}gl_FragColor=vec4(a,1.);}`}`);
     const at = n => g.getUniformLocation(p, n), slot = {f: 0, c: 1, r: 2, m: 3};
     for ( const [n, k] of Object.entries(slot) ) {
       g.uniform1i(at(n), k);
       if ( k ) { g.activeTexture(g.TEXTURE0 + k); this.canvasTexture(g); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); }
+    }
+    if ( rain ) for ( const [n, k, soft] of [["W", 4, g.LINEAR], ["N", 5, g.NEAREST]] ) {
+      g.uniform1i(at(n), k);
+      g.activeTexture(g.TEXTURE0 + k);
+      g.bindTexture(g.TEXTURE_2D, g.createTexture());
+      for ( const [a, b] of [[g.TEXTURE_MIN_FILTER, soft], [g.TEXTURE_MAG_FILTER, soft], [g.TEXTURE_WRAP_S, g.REPEAT], [g.TEXTURE_WRAP_T, g.REPEAT]] ) g.texParameteri(g.TEXTURE_2D, a, b);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 512, 512, 0, g.RGBA, g.UNSIGNED_BYTE, noise());
     }
     const load = async (n, file) => {
       const im = Object.assign(new Image(), {src: `${this.videos}/${file}`});
@@ -545,6 +588,7 @@ export class Sky {
       }
       g.uniform2f(at("o"), drift(ROUND.clouds), drift(ROUND.ring));
       g.uniform1f(at("on"), !since ? 0 : this.still ? 1 : Math.min(1, (performance.now() - since) / 1500));
+      if ( rain ) g.uniform1f(at("T"), this.still ? 0 : (Math.floor((performance.now() * .03) + .02) % 480) / 30);   // 30 steps a second, like the sea under it
       g.drawArrays(g.TRIANGLES, 0, 3);
     };
     return {ready, paint, end() { over = true; g.getExtension("WEBGL_lose_context")?.loseContext(); }};
@@ -567,7 +611,7 @@ export class Sky {
     I.dark.style.opacity = k;
     I.dark.style.visibility = k > .001 ? "" : "hidden";
     I.day.style.visibility = k < .999 ? "" : "hidden";
-    islandTint(I.tint, s);
+    islandTint(I.tint, ISLES.get(I.i)?.rain ? overcast(s) : s);
     if ( d && (k < .999) ) I.easel.day?.paint();
     if ( n && (k > .001) ) I.easel.night?.paint();
     if ( this.still ) return;
@@ -726,12 +770,13 @@ export class Sky {
       if ( !(await this.got(run, c.ready)) ) return;
       await this.play(c);
       if ( run !== this.run ) return;
-      this.over(c);
+      this.over(c, 1.4);   // she sails slower in the loop than in the clips before it, so one melts into the other
       this.clear();
       this.reveal(1e3);
       this.enter("sky");
-      this.keep("sky", "sweep");
       this.clip("sweep");
+      await wait(1500);
+      if ( run === this.run ) this.keep("sky", "sweep");
     }
     finally { this.swapping = false; }
   }
