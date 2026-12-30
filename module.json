@@ -2,11 +2,11 @@
   "id": "constellation-course",
   "title": "Constellation Course",
   "description": "The night sky opens over a galleon in the fog. Set a course by the stars, and the whole table sails beneath the constellation you chose. For sea voyages in Odyssey of the Dragonlords.",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "authors": [{"name": "Nioret"}],
   "url": "https://github.com/Nioret/Constellation-Course",
   "manifest": "https://raw.githubusercontent.com/Nioret/Constellation-Course/main/module.json",
-  "download": "https://github.com/Nioret/Constellation-Course/releases/download/v2.3.1/constellation-course.zip",
+  "download": "https://github.com/Nioret/Constellation-Course/releases/download/v2.4.0/constellation-course.zip",
   "compatibility": {"minimum": "14", "verified": "14.371"},
   "esmodules": ["scripts/main.mjs"],
   "styles": ["styles/constellation-course.css"]
